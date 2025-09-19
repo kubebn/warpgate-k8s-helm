@@ -1,0 +1,146 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: warpgate-init
+  namespace: {{ .Values.namespace | default "default" }}
+  annotations:
+    "helm.sh/hook": pre-install
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  template:
+    metadata:
+      name: warpgate-init
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 0  # Run as root to set proper permissions
+      initContainers:
+      - name: fix-permissions
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          # Ensure the data directory exists and has proper ownership
+          mkdir -p /data
+          chown -R 1000:1000 /data
+          chmod -R 755 /data
+          # If the database is enabled, sleep for 120 seconds
+          {{- if .Values.database.enabled }}
+            echo "Database is enabled. Sleeping for 120 seconds..."
+            sleep 120
+          {{- end }}
+        volumeMounts:
+        - name: warpgate-data
+          mountPath: /data
+        securityContext:
+          runAsUser: 0
+      containers:
+      - name: warpgate-setup
+        image: {{ .Values.image.repository }}:{{ .Values.image.tag | default "main" }}
+        args:
+        - "unattended-setup"
+        - "--data-path"
+        - "/data/"
+        - "--http-port"
+        - "8085"
+        - "--ssh-port"
+        - "2222"
+        - "--admin-password"
+        - "{{ .Values.warpgate.adminPassword | default "" }}"
+        - "--record-sessions"
+        {{- if .Values.ingress.enabled }}
+        - "--external-host"
+        - "{{ (index .Values.ingress.hosts 0).host }}"
+        {{- end }}
+        {{- if .Values.database.enabled }}
+        - "--database-url"
+        - "{{ .Values.database.type }}://{{ .Values.database.username }}:{{ .Values.database.password }}@{{ .Values.database.host }}:{{ .Values.database.port }}/{{ .Values.database.database }}{{ .Values.database.parameters }}"
+        {{- end }}
+        volumeMounts:
+        - name: warpgate-data
+          mountPath: /data
+        securityContext:
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "128Mi"
+            cpu: "100m"
+      - name: sso-config-injector
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          # Wait for main setup to complete
+          while [ ! -f /data/warpgate.yaml ]; do
+            echo "Waiting for warpgate.yaml to be created..."
+            sleep 2
+          done
+
+          # Backup original config
+          cp /data/warpgate.yaml /data/warpgate.yaml.backup
+
+          # Check if SSO providers are configured
+          {{- if .Values.warpgate.sso.enabled }}
+
+          # Create SSO config section
+          cat > /tmp/sso_config.yaml << 'EOF'
+          sso_providers:
+          {{- range .Values.warpgate.sso.providers }}
+          - name: {{ .name }}
+            label: {{ .label }}
+            auto_create_users: true
+            provider:
+              type: {{ .type }}
+              client_id: {{ .client_id }}
+              client_secret: {{ .client_secret }}
+              {{- if .issuer_url }}
+              issuer_url: {{ .issuer_url }}
+              {{- end }}
+              {{- if .scopes }}
+              scopes: {{ .scopes }}
+              {{- if $.Values.warpgate.sso.role_mappings.enabled }}
+              role_mappings:
+                {{ $.Values.warpgate.sso.role_mappings.admin_group }}: '{{ $.Values.warpgate.sso.role_mappings.admin_role }}'
+                {{ $.Values.warpgate.sso.role_mappings.user_group }}: '{{ $.Values.warpgate.sso.role_mappings.user_role }}'
+              {{- end }}
+              {{- end }}
+          {{- end }}
+          EOF
+
+          # Replace the empty sso_providers: [] line with our config
+          sed '/^sso_providers: \[\]$/r /tmp/sso_config.yaml' /data/warpgate.yaml.backup | sed '/^sso_providers: \[\]$/d' > /data/warpgate.yaml
+
+          echo "SSO configuration injected successfully"
+          {{- else }}
+          echo "SSO not configured, skipping injection"
+          {{- end }}
+
+          # Also update trust_x_forwarded_headers for ingress
+          sed -i 's/trust_x_forwarded_headers: false/trust_x_forwarded_headers: true/' /data/warpgate.yaml
+
+          # Update external_port settings for HTTP and SSH
+          sed -i '/^http:/,/^[a-zA-Z]/ s/external_port: null/external_port: 443/' /data/warpgate.yaml
+          sed -i '/^ssh:/,/^[a-zA-Z]/ s/external_port: null/external_port: 22/' /data/warpgate.yaml
+
+          echo "Updated trust_x_forwarded_headers for ingress support"
+          echo "Updated external_port settings: HTTP=443, SSH=22"
+        volumeMounts:
+        - name: warpgate-data
+          mountPath: /data
+        securityContext:
+          runAsUser: 1000
+          runAsGroup: 1000
+      volumes:
+      - name: warpgate-data
+        persistentVolumeClaim:
+          claimName: warpgate-data

@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: warpgate
+  namespace: {{ .Values.namespace | default "default" }}
+  labels:
+    app: warpgate
+spec:
+  # With PostgreSQL, we can potentially scale to more replicas
+  # But still recommend 1 for SSH host key consistency
+  replicas: {{ .Values.replicas | default 1 }}
+  {{- if gt (int (.Values.replicas | default 1)) 1 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  {{- else }}
+  strategy:
+    type: Recreate  # Ensure only one instance at a time
+  {{- end }}
+  selector:
+    matchLabels:
+      app: warpgate
+  template:
+    metadata:
+      labels:
+        app: warpgate
+    spec:
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+      - name: warpgate
+        image: {{ .Values.image.repository }}:{{ .Values.image.tag | default "main" }}
+        # Default CMD is "run", so we don't need to override it
+        ports:
+        - containerPort: 8085
+          name: http
+          protocol: TCP
+        - containerPort: 2222
+          name: ssh
+          protocol: TCP
+        volumeMounts:
+        - name: warpgate-data
+          mountPath: /data
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          runAsUser: 1000
+          runAsGroup: 1000
+          capabilities:
+            drop:
+            - ALL
+        livenessProbe:
+          exec:
+            command:
+            - healthcheck
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          tcpSocket:
+            port: 8085
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: {{ .Values.resources.requests.memory | default "128Mi" }}
+            cpu: {{ .Values.resources.requests.cpu | default "100m" }}
+          limits:
+            memory: {{ .Values.resources.limits.memory | default "256Mi" }}
+            cpu: {{ .Values.resources.limits.cpu | default "200m" }}
+        env:
+        - name: DOCKER
+          value: "1"
+      volumes:
+      - name: warpgate-data
+        persistentVolumeClaim:
+          claimName: warpgate-data

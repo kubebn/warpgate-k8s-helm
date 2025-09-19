@@ -1,0 +1,43 @@
+{{- if .Values.database.enabled }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.database.secretName | default "warpgate-pg-secret" }}
+  namespace: {{ .Values.namespace | default "default" }}
+  annotations:
+    "helm.sh/hook": pre-install
+    "helm.sh/hook-weight": "-15"
+type: Opaque
+stringData:
+  username: {{ .Values.database.username }}
+  password: {{ .Values.database.password }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Values.database.clusterName | default "warpgate-pg" }}
+  namespace: {{ .Values.namespace | default "default" }}
+  annotations:
+    "helm.sh/hook": pre-install
+    "helm.sh/hook-weight": "-14"
+spec:
+  instances: {{ .Values.database.instances | default 1 }}
+  imageName: {{ .Values.database.image | default "ghcr.io/cloudnative-pg/postgres:16" }}
+  
+  bootstrap:
+    initdb:
+      database: {{ .Values.database.database }}
+      owner: {{ .Values.database.username }}
+      secret:
+        name: {{ .Values.database.secretName | default "warpgate-pg-secret" }}
+  
+  storage:
+    size: {{ .Values.database.storage.size | default "5Gi" }}
+    {{- if .Values.database.storage.storageClass }}
+    storageClass: {{ .Values.database.storage.storageClass }}
+    {{- end }}
+  
+  monitoring:
+    enablePodMonitor: {{ .Values.database.monitoring.enablePodMonitor | default false }}
+{{- end }}

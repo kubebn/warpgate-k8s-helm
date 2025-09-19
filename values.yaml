@@ -1,0 +1,93 @@
+namespace: warpgate
+image:
+  repository: ghcr.io/warp-tech/warpgate
+  tag: "main"
+  pullPolicy: IfNotPresent
+
+replicas: 1
+
+warpgate:
+  adminPassword: ""
+
+  # SSO Configuration
+  sso:
+    enabled: false
+    providers: []
+    # Example providers:
+    # - name: google
+    #   label: "Google Login"
+    #   type: google
+    #   client_id: "your-google-client-id"
+    #   client_secret: "your-google-client-secret"
+    # - name: azure
+    #   label: "Microsoft Login"
+    #   type: azure
+    #   client_id: "your-azure-client-id"
+    #   client_secret: "your-azure-client-secret"
+    #   domain: "your-tenant.onmicrosoft.com"
+    
+    # Role mappings configuration
+    role_mappings:
+      enabled: false
+      admin_group: "Warpgate-Admins"
+      user_group: "Warpgate-Users"
+      admin_role: "warpgate:admin"
+      user_role: "warpgate:user"
+
+# Database configuration - Embedded Cloudnative-PG
+database:
+  # Set enabled: true to use external database instead of SQLite
+  enabled: false
+  type: postgres  # postgres or mysql
+  host: warpgate-pg-rw.warpgate.svc.cluster.local
+  port: 5432
+  database: warpgate
+  username: warpgate
+  password: ""
+  clusterName: warpgate-pg
+  secretName: warpgate-pg-secret
+  instances: 1
+  image: "ghcr.io/cloudnative-pg/postgis:16"
+  storage:
+    size: 5Gi
+    storageClass: ""
+  
+  monitoring:
+    enablePodMonitor: true
+
+storage:
+  size: 1Gi
+  storageClass: ""
+
+resources:
+  requests:
+    memory: 128Mi
+    cpu: 100m
+  limits:
+    memory: 256Mi
+    cpu: 200m
+
+services:
+  http:
+    type: ClusterIP
+    port: 8085
+  ssh:
+    type: ClusterIP
+    port: 2222
+
+ingress:
+  enabled: false
+  className: "nginx"
+  annotations:
+    # Additional custom annotations can be added here
+    # The required HTTPS backend annotations are automatically added
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  hosts:
+    - host: warpgate.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: warpgate-tls
+      hosts:
+        - warpgate.example.com

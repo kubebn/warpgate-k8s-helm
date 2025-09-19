@@ -1,0 +1,6 @@
+apiVersion: v2
+name: warpgate
+description: A Helm chart for Warpgate
+type: application
+version: 0.1.0
+appVersion: "main"
